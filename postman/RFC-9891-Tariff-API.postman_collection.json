@@ -1,0 +1,751 @@
+{
+  "info": {
+    "name": "RFC 9891 - HTTP Tariff Header Field",
+    "description": "Reference implementation of RFC 9891 - The Tariff Header Field for the Hypertext Transfer Protocol.\n\nThis collection demonstrates all features defined in the RFC including tariff application, stacking, status codes, retaliatory tariffs, exemptions, NEGOTIATE method, and the tariff escalation state machine.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8091",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Basic Tariff",
+      "description": "Core tariff functionality (Sections 4-5)",
+      "item": [
+        {
+          "name": "Domestic Request (No Tariff)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Request without Geo-Origin header. No tariff applied."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No Tariff header', () => pm.response.to.not.have.header('Tariff'));",
+                  "pm.test('Returns widget array', () => {",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data).to.be.an('array');",
+                  "  pm.expect(data.length).to.equal(3);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Domestic US Request (No Tariff)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "US"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Domestic request from US. No tariff applied."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No Tariff header', () => pm.response.to.not.have.header('Tariff'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Foreign Request - DE (25% Universal Tariff)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "DE"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "German request gets 25% universal tariff. Response padded with '$' bytes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has Tariff header', () => pm.response.to.have.header('Tariff'));",
+                  "pm.test('Has Pre-Tariff-Content-Length', () => pm.response.to.have.header('Pre-Tariff-Content-Length'));",
+                  "pm.test('Tariff rate is 25%', () => {",
+                  "  pm.expect(pm.response.headers.get('Tariff')).to.include('rate=25');",
+                  "});",
+                  "pm.test('Body ends with $ padding', () => {",
+                  "  pm.expect(pm.response.text()).to.match(/\\$+$/);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Foreign Request - CN (Stacked 206.25% Tariff)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Chinese request gets both 25% universal and 145% CN-specific tariff. Multiplicatively stacked: (1.25 * 2.45 - 1) * 100 = 206.25%"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has Pre-Tariff-Content-Length', () => pm.response.to.have.header('Pre-Tariff-Content-Length'));",
+                  "pm.test('Surcharge exceeds original content (206.25%)', () => {",
+                  "  const preTariff = parseInt(pm.response.headers.get('Pre-Tariff-Content-Length'));",
+                  "  const total = parseInt(pm.response.headers.get('Content-Length'));",
+                  "  const surcharge = total - preTariff;",
+                  "  pm.expect(surcharge).to.be.greaterThan(preTariff);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Status Codes",
+      "description": "New HTTP status codes (Section 6)",
+      "item": [
+        {
+          "name": "418 I'm a Tariff (Blocked Country)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "KP"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Country tariffed into oblivion. Returns 418 with 'tremendous bytes' message."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 418', () => pm.response.to.have.status(418));",
+                  "pm.test('Contains tremendous bytes message', () => {",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.error).to.include('tremendous bytes');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "402 Payment Required",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/premium",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "premium"]
+            },
+            "description": "Premium endpoint without tariff pre-payment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 402', () => pm.response.to.have.status(402));",
+                  "pm.test('Has Tariff-Invoice header', () => pm.response.to.have.header('Tariff-Invoice'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "409 Trade Conflict",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Retaliatory-Tariff", "value": "rate=50; origin=\"US\"; reason=\"you-started-it\""}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            },
+            "description": "Reciprocal tariff deadlock."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Mentions deadlock', () => {",
+                  "  pm.expect(pm.response.json().error).to.include('deadlock');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Retaliatory Tariffs",
+      "description": "Retaliatory tariff handling (Section 7)",
+      "item": [
+        {
+          "name": "Retaliatory Tariff Response",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Retaliatory-Tariff", "value": "rate=50; origin=\"US\"; reason=\"you-started-it\""}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Server adds retaliatory surcharge on top of normal tariffs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has Retaliatory-Tariff response header', () => {",
+                  "  pm.response.to.have.header('Retaliatory-Tariff');",
+                  "});",
+                  "pm.test('Includes in-response-to', () => {",
+                  "  pm.expect(pm.response.headers.get('Retaliatory-Tariff')).to.include('in-response-to');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tariff Stack Overflow (Depth 10)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Retaliatory-Tariff", "value": "rate=50; origin=\"US\"; reason=\"you-started-it\""},
+              {"key": "X-Tariff-Recursion-Depth", "value": "10"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Maximum recursion depth exceeded - tariff stack overflow."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Mentions stack overflow', () => {",
+                  "  pm.expect(pm.response.json().error).to.include('stack overflow');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Exemptions",
+      "description": "Tariff exemptions (Section 8)",
+      "item": [
+        {
+          "name": "Googlebot Exemption",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "User-Agent", "value": "Mozilla/5.0 (compatible; Googlebot/2.1)"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Googlebot is exempt from tariffs."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No Tariff header', () => pm.response.to.not.have.header('Tariff'));",
+                  "pm.test('No dollar padding', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('$');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Trade Deal Token Exemption",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Trade-Deal-Token", "value": "valid-bilateral-agreement-token-2026"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Valid Trade-Deal-Token provides tariff exemption."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No Tariff header', () => pm.response.to.not.have.header('Tariff'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid Trade Deal Token (Still Tariffed)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Trade-Deal-Token", "value": "expired-token"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/widgets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "widgets"]
+            },
+            "description": "Invalid/expired Trade-Deal-Token does not provide exemption."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has Tariff header', () => pm.response.to.have.header('Tariff'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tariff Schedule & NEGOTIATE",
+      "description": "Tariff schedule viewing and negotiation (Sections 8.1, 10)",
+      "item": [
+        {
+          "name": "View Tariff Schedule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tariffs",
+              "host": ["{{baseUrl}}"],
+              "path": ["tariffs"]
+            },
+            "description": "View the current tariff schedule."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has tariff_schedule', () => {",
+                  "  pm.expect(pm.response.json().tariff_schedule).to.be.an('array');",
+                  "});",
+                  "pm.test('Has home_country', () => {",
+                  "  pm.expect(pm.response.json().home_country).to.equal('US');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "NEGOTIATE Tariffs",
+          "request": {
+            "method": "NEGOTIATE",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"},
+              {"key": "Offer", "value": "rate=10; origin=\"*\""},
+              {"key": "Leverage", "value": "we-have-rare-earth-minerals"},
+              {"key": "Deadline", "value": "we-mean-it-this-time"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tariffs",
+              "host": ["{{baseUrl}}"],
+              "path": ["tariffs"]
+            },
+            "description": "Attempt to negotiate tariff reduction. Server responds with 102 Processing... indefinitely."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 102 Processing', () => pm.response.to.have.status(102));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "NEGOTIATE Without Offer (400)",
+          "request": {
+            "method": "NEGOTIATE",
+            "header": [
+              {"key": "Geo-Origin", "value": "CN"}
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tariffs",
+              "host": ["{{baseUrl}}"],
+              "path": ["tariffs"]
+            },
+            "description": "NEGOTIATE without Offer header returns 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tariff Escalation State Machine",
+      "description": "State machine transitions (Section 7.1). Run these in order!",
+      "item": [
+        {
+          "name": "1. Check State (PEACE)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is PEACE', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('PEACE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Announcement (PEACE -> THREATENED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"announcement\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is THREATENED', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('THREATENED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Impose (THREATENED -> IMPOSED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"impose\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is IMPOSED', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('IMPOSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Retaliation (IMPOSED -> ESCALATION)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"retaliation\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is ESCALATION', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('ESCALATION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Phone Call (ESCALATION -> PAUSED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"phone_call\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is PAUSED', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('PAUSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Social Media Post (PAUSED -> ESCALATION)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"social_media_post\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is ESCALATION', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('ESCALATION');",
+                  "});",
+                  "pm.test('No terminal state by design', () => {",
+                  "  pm.expect(pm.response.json().note).to.include('no terminal state');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. Stock Market Crash (ESCALATION -> NEGOTIATING)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"stock_market_crash\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is NEGOTIATING', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('NEGOTIATING');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. Premature Announcement (NEGOTIATING -> DEAL_IMMINENT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"premature_announcement\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is DEAL_IMMINENT', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('DEAL_IMMINENT');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. Wait 24h (DEAL_IMMINENT -> ESCALATION, no terminal state!)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"wait_24h\", \"target\": \"CN\"}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/trade-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "trade-status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('State is ESCALATION (back again!)', () => {",
+                  "  pm.expect(pm.response.json().tariff_state).to.equal('ESCALATION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
