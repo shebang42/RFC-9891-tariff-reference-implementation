@@ -272,6 +272,53 @@ HTTP/1.1 409 CONFLICT
 {"error":"Tariff stack overflow: maximum recursion depth of 10 exceeded. Most economies collapse well before this limit."}
 ```
 
+## Tariff Escalation State Machine
+
+RFC 9891 Section 7.1 defines a state machine governing the lifecycle of tariff
+negotiations. The implementation faithfully reproduces the RFC's transition
+graph:
+
+```
+PEACE --[announcement]--> THREATENED
+THREATENED --[impose]--> IMPOSED
+IMPOSED --[retaliation]--> ESCALATION
+ESCALATION --[phone_call]--> PAUSED
+ESCALATION --[stock_market_crash]--> NEGOTIATING
+PAUSED --[social_media_post]--> ESCALATION
+PAUSED --[impose]--> IMPOSED
+NEGOTIATING --[premature_announcement]--> DEAL_IMMINENT
+NEGOTIATING --[actual_agreement]--> PAUSED
+DEAL_IMMINENT --[wait_24h]--> ESCALATION
+```
+
+### Why there is no terminal state
+
+Implementers will note the absence of a terminal state. This is by design.
+
+The RFC authors observe that real-world tariff negotiations never truly
+conclude. A "deal" merely transitions to PAUSED, from which a single social
+media post can reignite ESCALATION. A DEAL_IMMINENT always collapses back to
+ESCALATION after 24 hours. Even NEGOTIATING, the closest thing to progress, is
+one premature_announcement away from DEAL_IMMINENT, which is itself one
+wait_24h away from ESCALATION.
+
+The state machine is therefore a cycle with no absorbing state -- every path
+eventually loops back through ESCALATION. This models the RFC's core insight
+that tariff policy is not a problem to be solved but a condition to be endured.
+
+In the implementation, we enforce this structurally: the `TARIFF_STATE_TRANSITIONS`
+dictionary simply contains no state with an empty transition set that would
+indicate finality. The server will cheerfully cycle through states forever,
+as international trade negotiations do in practice.
+
+### Implementation notes
+
+- State is stored in `app.config["_TRADE_STATE"]` (server memory). A restart
+  resets to PEACE -- the one mercy not afforded by the real world.
+- Invalid transitions return 400 with the list of valid actions from the
+  current state, so clients can discover available moves.
+- Every transition response includes `"note": "There is no terminal state. This is by design."` as a gentle reminder.
+
 ## Default Tariff Schedule
 
 | Rate | Origin | Reason |
